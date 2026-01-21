@@ -1,0 +1,117 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Distributed;
+using System.Text.Json;
+
+namespace GlobalLead.API.Middleware
+{
+    public class RateLimitingMiddleware
+    {
+        private readonly RequestDelegate _next;
+        private readonly IDistributedCache _cache;
+        private readonly IConfiguration _configuration;
+        private readonly ILogger<RateLimitingMiddleware> _logger;
+
+        public RateLimitingMiddleware(
+            RequestDelegate next,
+            IDistributedCache cache,
+            IConfiguration configuration,
+            ILogger<RateLimitingMiddleware> logger)
+        {
+            _next = next;
+            _cache = cache;
+            _configuration = configuration;
+            _logger = logger;
+        }
+
+        public async Task InvokeAsync(HttpContext context)
+        {
+            var enabled = _configuration.GetValue<bool>("RateLimiting:Enabled");
+            if (!enabled)
+            {
+                await _next(context);
+                return;
+            }
+
+            var clientIp = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var endpoint = context.Request.Path;
+            var apiKey = context.Request.Headers["X-API-Key"].FirstOrDefault();
+            
+            // 检查API Key限流
+            if (!string.IsNullOrEmpty(apiKey))
+            {
+                var apiKeyLimit = _configuration.GetValue<int>("RateLimiting:ApiKeyLimit", 1000);
+                var apiKeyPeriod = TimeSpan.Parse(_configuration["RateLimiting:ApiKeyPeriod"] ?? "00:01:00");
+                
+                if (await IsRateLimited($"api_key_{apiKey}", apiKeyLimit, apiKeyPeriod))
+                {
+                    await ReturnRateLimitResponse(context, "API Key请求过于频繁");
+                    return;
+                }
+            }
+            
+            // 检查IP限流
+            var ipLimit = _configuration.GetValue<int>("RateLimiting:PerIpLimit", 100);
+            var ipPeriod = TimeSpan.Parse(_configuration["RateLimiting:PerIpPeriod"] ?? "00:01:00");
+            
+            if (await IsRateLimited($"ip_{clientIp}", ipLimit, ipPeriod))
+            {
+                await ReturnRateLimitResponse(context, "IP请求过于频繁");
+                return;
+            }
+            
+            // 检查全局限流
+            var globalLimit = _configuration.GetValue<int>("RateLimiting:GlobalLimit", 1000);
+            var globalPeriod = TimeSpan.Parse(_configuration["RateLimiting:GlobalPeriod"] ?? "00:01:00");
+            
+            if (await IsRateLimited("global", globalLimit, globalPeriod))
+            {
+                await ReturnRateLimitResponse(context, "系统请求过多，请稍后重试");
+                return;
+            }
+            
+            await _next(context);
+        }
+
+        private async Task<bool> IsRateLimited(string key, int limit, TimeSpan period)
+        {
+            var cacheKey = $"ratelimit_{key}_{DateTime.UtcNow:yyyyMMddHHmm}";
+            
+            var currentCount = await _cache.GetStringAsync(cacheKey);
+            var count = string.IsNullOrEmpty(currentCount) ? 0 : int.Parse(currentCount);
+            
+            if (count >= limit)
+            {
+                _logger.LogWarning("Rate limit exceeded for key: {Key}, count: {Count}", key, count);
+                return true;
+            }
+            
+            count++;
+            await _cache.SetStringAsync(cacheKey, count.ToString(), new DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = period
+            });
+            
+            // 设置响应头
+            // 可以在响应头中返回剩余次数等信息
+            
+            return false;
+        }
+
+        private async Task ReturnRateLimitResponse(HttpContext context, string message)
+        {
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.Response.ContentType = "application/json";
+            context.Response.Headers.Add("Retry-After", "60"); // 60秒后重试
+            
+            var response = new
+            {
+                success = false,
+                message = message,
+                error = "RATE_LIMIT_EXCEEDED",
+                timestamp = DateTime.UtcNow
+            };
+            
+            await context.Response.WriteAsJsonAsync(response);
+        }
+    }
+}

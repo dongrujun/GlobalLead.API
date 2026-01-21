@@ -1,0 +1,150 @@
+/* 响应式样式补充 */
+
+/* 小屏幕 (平板) */
+@media (max-width: 992px) {
+    .form-grid {
+        grid-template-columns: 1fr;
+    }
+    
+    .company-row {
+        grid-template-columns: 2fr 1fr 1fr 80px;
+        padding: 0.75rem 1rem;
+    }
+    
+    .company-cell:nth-child(4),
+    .company-cell:nth-child(5) {
+        display: none;
+    }
+    
+    .action-buttons {
+        flex-wrap: wrap;
+    }
+    
+    .filters-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* 超小屏幕 (手机) */
+@media (max-width: 768px) {
+    .nav-menu {
+        display: none;
+    }
+    
+    .nav-brand h1 {
+        font-size: 1.2rem;
+    }
+    
+    .management-header {
+        flex-direction: column;
+        gap: 1rem;
+        text-align: center;
+    }
+    
+    .company-row {
+        grid-template-columns: 1fr 60px;
+        position: relative;
+        padding: 1rem;
+    }
+    
+    .company-cell:not(:first-child):not(:last-child) {
+        display: none;
+    }
+    
+    .company-cell:first-child {
+        grid-column: 1;
+    }
+    
+    .company-cell:last-child {
+        grid-column: 2;
+        justify-self: end;
+    }
+    
+    .company-name {
+        font-size: 1rem;
+    }
+    
+    .company-verified {
+        position: absolute;
+        top: 1rem;
+        right: 4rem;
+    }
+    
+    .hero-content h2 {
+        font-size: 1.8rem;
+    }
+    
+    .steps-grid {
+        grid-template-columns: 1fr;
+    }
+    
+    .search-filters {
+        flex-direction: column;
+    }
+    
+    .filter-select, .btn-search {
+        width: 100%;
+    }
+    
+    .modal-content {
+        width: 95%;
+        margin: 0.5rem;
+    }
+}
+
+/* 超小屏幕优化 */
+@media (max-width: 480px) {
+    .nav-container {
+        padding: 0 1rem;
+    }
+    
+    .main-content {
+        padding: 1rem;
+    }
+    
+    .hero-section {
+        padding: 1.5rem 1rem;
+    }
+    
+    .stats-grid {
+        grid-template-columns: 1fr;
+    }
+    
+    .stat-card {
+        flex-direction: column;
+        text-align: center;
+        gap: 1rem;
+    }
+    
+    .pagination-controls {
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+    
+    .action-cell {
+        flex-direction: column;
+        gap: 0.25rem;
+    }
+    
+    .action-icon {
+        padding: 0.4rem;
+    }
+}
+
+/* 打印样式 */
+@media print {
+    .navbar, .action-buttons, .filters-container, .action-cell {
+        display: none !important;
+    }
+    
+    .company-row {
+        break-inside: avoid;
+        border-bottom: 1px solid #000;
+    }
+    
+    body {
+        font-size: 12pt;
+        color: #000;
+        background: white;
+    }
+}

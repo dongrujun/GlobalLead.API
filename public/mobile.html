@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GlobalLead Mobile</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/responsive.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* 移动端专用样式 */
+        .mobile-nav {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: white;
+            border-top: 1px solid #e4e7ed;
+            z-index: 1000;
+            display: flex;
+            justify-content: space-around;
+            padding: 0.5rem 0;
+        }
+
+        .mobile-nav-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 0.5rem;
+            color: #909399;
+            text-decoration: none;
+            font-size: 0.75rem;
+        }
+
+        .mobile-nav-item.active {
+            color: #409EFF;
+        }
+
+        .mobile-nav-item i {
+            font-size: 1.2rem;
+            margin-bottom: 0.25rem;
+        }
+
+        .mobile-search-header {
+            background: linear-gradient(135deg, #304156 0%, #1c252e 100%);
+            color: white;
+            padding: 1rem;
+            position: sticky;
+            top: 0;
+            z-index: 900;
+        }
+
+        .mobile-search-box {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+        }
+
+        .mobile-search-input {
+            flex: 1;
+            padding: 0.75rem;
+            border: none;
+            border-radius: 4px;
+            font-size: 1rem;
+        }
+
+        .mobile-search-btn {
+            padding: 0.75rem 1.5rem;
+            background: #409EFF;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .mobile-company-card {
+            background: white;
+            margin: 0.75rem;
+            padding: 1rem;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+
+        .mobile-company-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 0.75rem;
+        }
+
+        .mobile-company-name {
+            font-weight: 600;
+            color: #304156;
+            margin-bottom: 0.25rem;
+        }
+
+        .mobile-company-meta {
+            font-size: 0.85rem;
+            color: #909399;
+        }
+
+        .mobile-company-actions {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 1rem;
+            padding-top: 1rem;
+            border-top: 1px solid #e4e7ed;
+        }
+
+        .mobile-action-btn {
+            flex: 1;
+            padding: 0.5rem;
+            border: none;
+            border-radius: 4px;
+            font-size: 0.85rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.25rem;
+        }
+
+        .mobile-action-btn-primary {
+            background: #409EFF;
+            color: white;
+        }
+
+        .mobile-action-btn-secondary {
+            background: #f8f9fa;
+            color: #606266;
+            border: 1px solid #dcdfe6;
+        }
+    </style>
+</head>
+<body>
+    <!-- 移动端顶部搜索栏 -->
+    <div class="mobile-search-header">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2 style="font-size: 1.2rem;">GlobalLead</h2>
+            <button onclick="showMobileMenu()" style="background: none; border: none; color: white; font-size: 1.2rem;">
+                <i class="fas fa-bars"></i>
+            </button>
+        </div>
+        
+        <div class="mobile-search-box">
+            <input type="text" class="mobile-search-input" placeholder="搜索企业...">
+            <button class="mobile-search-btn" onclick="mobileSearch()">
+                <i class="fas fa-search"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- 主要内容 -->
+    <div style="padding-bottom: 60px;">
+        <!-- 热门行业 -->
+        <div style="padding: 1rem;">
+            <h3 style="margin-bottom: 0.75rem; color: #304156;">热门行业</h3>
+            <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                <span class="ai-tag" onclick="searchIndustry('机械设备')">机械设备</span>
+                <span class="ai-tag" onclick="searchIndustry('电子产品')">电子产品</span>
+                <span class="ai-tag" onclick="searchIndustry('贸易服务')">贸易服务</span>
+                <span class="ai-tag" onclick="searchIndustry('化工')">化工</span>
+                <span class="ai-tag" onclick="searchIndustry('纺织服装')">纺织服装</span>
+            </div>
+        </div>
+
+        <!-- 企业列表 -->
+        <div id="mobileCompaniesList">
+            <!-- 动态加载 -->
+        </div>
+    </div>
+
+    <!-- 底部导航 -->
+    <div class="mobile-nav">
+        <a href="index.html" class="mobile-nav-item active">
+            <i class="fas fa-home"></i>
+            <span>首页</span>
+        </a>
+        <a href="search.html" class="mobile-nav-item">
+            <i class="fas fa-search"></i>
+            <span>搜索</span>
+        </a>
+        <a href="companies.html" class="mobile-nav-item">
+            <i class="fas fa-building"></i>
+            <span>企业</span>
+        </a>
+        <a href="#" class="mobile-nav-item" onclick="showMobileAIModal()">
+            <i class="fas fa-robot"></i>
+            <span>AI分析</span>
+        </a>
+        <a href="#" class="mobile-nav-item" onclick="mobileLogin()">
+            <i class="fas fa-user"></i>
+            <span>我的</span>
+        </a>
+    </div>
+
+    <!-- 移动端菜单 -->
+    <div id="mobileMenu" class="modal" style="align-items: flex-start; justify-content: flex-end;">
+        <div class="modal-content" style="width: 70%; height: 100%; margin: 0; border-radius: 0;">
+            <div class="modal-header">
+                <h3>菜单</h3>
+                <button class="close-btn" onclick="closeModal('mobileMenu')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+                    <a href="index.html" class="nav-link" style="justify-content: flex-start;">
+                        <i class="fas fa-home"></i>
+                        <span>首页</span>
+                    </a>
+                    <a href="search.html" class="nav-link" style="justify-content: flex-start;">
+                        <i class="fas fa-search"></i>
+                        <span>企业搜索</span>
+                    </a>
+                    <a href="companies.html" class="nav-link" style="justify-content: flex-start;">
+                        <i class="fas fa-building"></i>
+                        <span>企业管理</span>
+                    </a>
+                    <a href="#" class="nav-link" style="justify-content: flex-start;">
+                        <i class="fas fa-chart-line"></i>
+                        <span>数据统计</span>
+                    </a>
+                    <a href="#" class="nav-link" style="justify-content: flex-start;">
+                        <i class="fas fa-cog"></i>
+                        <span>设置</span>
+                    </a>
+                    <a href="#" class="nav-link" style="justify-content: flex-start;">
+                        <i class="fas fa-question-circle"></i>
+                        <span>帮助</span>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/main.js"></script>
+    <script>
+        // 移动端专用函数
+        function showMobileMenu() {
+            document.getElementById('mobileMenu').style.display = 'flex';
+        }
+
+        function mobileSearch() {
+            const input = document.querySelector('.mobile-search-input');
+            if (input.value.trim()) {
+                localStorage.setItem('last_search', JSON.stringify({
+                    keyword: input.value,
+                    timestamp: Date.now()
+                }));
+                window.location.href = 'search.html';
+            }
+        }
+
+        function searchIndustry(industry) {
+            localStorage.setItem('last_search', JSON.stringify({
+                keyword: '',
+                industry: industry,
+                timestamp: Date.now()
+            }));
+            window.location.href = 'search.html';
+        }
+
+        function showMobileAIModal() {
+            alert('移动端AI分析功能待开发');
+        }
+
+        function mobileLogin() {
+            login();
+        }
+
+        // 检测是否为移动设备
+        function isMobileDevice() {
+            return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+        }
+
+        // 如果是移动设备且访问的是桌面页面，重定向到移动页面
+        if (isMobileDevice() && window.innerWidth <= 768 && !window.location.pathname.includes('mobile')) {
+            // 可以在这里添加移动端重定向逻辑
+        }
+    </script>
+</body>
+</html>

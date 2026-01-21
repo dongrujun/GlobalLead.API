@@ -1,0 +1,1294 @@
+GlobalLead SaaS - 简化测试版
+一、🎯 极简架构设计
+
+用户浏览器 (Vue 3前端) ←→ IIS 8081
+        ↓
+API网关 (.NET 8) ←→ 本地SQL Server
+        ↓
+    AI服务 (DeepSeek集成)
+        ↓
+业务服务 (核心功能)
+二、📁 项目简化结构
+text
+GlobalLeadSimple/
+├── frontend/                    # Vue 3简单前端
+├── backend/                     # .NET 8 Web API
+├── database/                    # SQL Server脚本
+├── deployment/                  # 简化部署脚本
+└── README.md                    # 快速开始指南
+三、🛠️ 数据库设计（仅核心表）
+database/create-tables-simple.sql
+sql
+-- 极简版数据库设计
+USE [master]
+GO
+
+-- 创建数据库（如果不存在）
+IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'GlobalLeadTest')
+BEGIN
+    CREATE DATABASE [GlobalLeadTest]
+END
+GO
+
+USE [GlobalLeadTest]
+GO
+
+-- 1. 用户表（基础认证）
+CREATE TABLE Users (
+    UserId INT IDENTITY(1,1) PRIMARY KEY,
+    Username NVARCHAR(50) UNIQUE NOT NULL,
+    Email NVARCHAR(100) NOT NULL,
+    PasswordHash NVARCHAR(256) NOT NULL,
+    DisplayName NVARCHAR(50),
+    Role NVARCHAR(20) DEFAULT 'user', -- admin, user
+    CreatedAt DATETIME DEFAULT GETDATE(),
+    LastLogin DATETIME
+)
+GO
+
+-- 2. 企业表（核心数据）
+CREATE TABLE Companies (
+    CompanyId INT IDENTITY(1,1) PRIMARY KEY,
+    CompanyName NVARCHAR(200) NOT NULL,
+    Country NVARCHAR(50),
+    City NVARCHAR(100),
+    Industry NVARCHAR(100),
+    Website NVARCHAR(500),
+    Email NVARCHAR(200),
+    Phone NVARCHAR(50),
+    MainProducts NVARCHAR(MAX),
+    Description NVARCHAR(MAX),
+    Source NVARCHAR(50) DEFAULT 'manual', -- manual, crawler, api
+    IsVerified BIT DEFAULT 0,
+    CreatedAt DATETIME DEFAULT GETDATE(),
+    UpdatedAt DATETIME
+)
+GO
+
+-- 3. 联系人表
+CREATE TABLE Contacts (
+    ContactId INT IDENTITY(1,1) PRIMARY KEY,
+    CompanyId INT FOREIGN KEY REFERENCES Companies(CompanyId),
+    FullName NVARCHAR(100),
+    Position NVARCHAR(100),
+    Email NVARCHAR(200),
+    Phone NVARCHAR(50),
+    Department NVARCHAR(100),
+    IsPrimary BIT DEFAULT 0,
+    CreatedAt DATETIME DEFAULT GETDATE()
+)
+GO
+
+-- 4. 搜索缓存表（代替Redis）
+CREATE TABLE SearchCache (
+    CacheId INT IDENTITY(1,1) PRIMARY KEY,
+    SearchKey NVARCHAR(500) NOT NULL,
+    SearchResults NVARCHAR(MAX), -- JSON格式存储结果
+    CreatedAt DATETIME DEFAULT GETDATE(),
+    ExpiresAt DATETIME DEFAULT DATEADD(HOUR, 1, GETDATE())
+)
+GO
+
+-- 5. AI分析结果表
+CREATE TABLE AIAnalysis (
+    AnalysisId INT IDENTITY(1,1) PRIMARY KEY,
+    CompanyId INT FOREIGN KEY REFERENCES Companies(CompanyId),
+    AnalysisType NVARCHAR(50), -- industry, match, score
+    AnalysisResult NVARCHAR(MAX), -- JSON格式
+    Confidence DECIMAL(5,2),
+    CreatedAt DATETIME DEFAULT GETDATE()
+)
+GO
+
+-- 创建索引
+CREATE INDEX IX_Companies_Country ON Companies(Country)
+CREATE INDEX IX_Companies_Industry ON Companies(Industry)
+CREATE INDEX IX_Companies_Name ON Companies(CompanyName)
+CREATE INDEX IX_SearchCache_Key ON SearchCache(SearchKey)
+CREATE INDEX IX_SearchCache_Expires ON SearchCache(ExpiresAt)
+GO
+
+-- 创建全文搜索（可选）
+IF NOT EXISTS (SELECT * FROM sys.fulltext_catalogs WHERE name = 'GlobalLeadCatalog')
+BEGIN
+    CREATE FULLTEXT CATALOG GlobalLeadCatalog AS DEFAULT
+    CREATE FULLTEXT INDEX ON Companies(CompanyName, MainProducts, Description) 
+    KEY INDEX PK_Companies ON GlobalLeadCatalog
+END
+GO
+
+-- 插入测试数据
+INSERT INTO Companies (CompanyName, Country, Industry, Website, Email, MainProducts, IsVerified)
+VALUES 
+('浙江机械制造有限公司', 'China', '机械设备', 'http://example.com', 'sales@example.com', '注塑机、CNC机床、工业机器人', 1),
+('广东电子科技有限公司', 'China', '电子产品', 'http://gdelectronics.com', 'info@gdelectronics.com', '手机配件、电路板、电子元件', 1),
+('深圳外贸进出口公司', 'China', '贸易服务', 'http://sz-trading.com', 'contact@sz-trading.com', '电子产品、服装、日用品', 0)
+GO
+
+-- 创建测试用户
+INSERT INTO Users (Username, Email, PasswordHash, DisplayName, Role)
+VALUES 
+('admin', 'admin@globallead.com', 'AQAAAAIAAYagAAAAEGl6X1IhqoWfSYx3kY1P3GY1HpJHv7NQ7p6s8J5O5YdKvN7m8j9LqZpVrT4sWw==', '系统管理员', 'admin'),
+('test', 'test@globallead.com', 'AQAAAAIAAYagAAAAEGl6X1IhqoWfSYx3kY1P3GY1HpJHv7NQ7p6s8J5O5YdKvN7m8j9LqZpVrT4sWw==', '测试用户', 'user')
+GO
+四、⚙️ .NET 8简化后端
+backend/GlobalLeadSimple.API/Program.cs
+csharp
+using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi.Models;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// 添加服务
+builder.Services.AddControllers();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(c =>
+{
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "GlobalLead Simple API", Version = "v1" });
+});
+
+// 数据库配置（使用本地SQL Server）
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+// 添加内存缓存（代替Redis）
+builder.Services.AddMemoryCache();
+
+// 添加CORS
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowAll", builder =>
+    {
+        builder.AllowAnyOrigin()
+               .AllowAnyMethod()
+               .AllowAnyHeader();
+    });
+});
+
+// 注册服务
+builder.Services.AddScoped<ICompanyService, CompanyService>();
+builder.Services.AddScoped<ISearchService, SearchService>();
+builder.Services.AddScoped<IAIService, AIService>();
+
+var app = builder.Build();
+
+// 开发环境配置
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+app.UseHttpsRedirection();
+app.UseCors("AllowAll");
+app.UseAuthorization();
+app.MapControllers();
+
+// 健康检查端点
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok", timestamp = DateTime.Now }));
+
+// 数据库迁移
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.EnsureCreated();
+}
+
+app.Run();
+backend/GlobalLeadSimple.API/Models/AppDbContext.cs
+csharp
+using Microsoft.EntityFrameworkCore;
+
+public class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+
+    public DbSet<User> Users { get; set; }
+    public DbSet<Company> Companies { get; set; }
+    public DbSet<Contact> Contacts { get; set; }
+    public DbSet<SearchCache> SearchCache { get; set; }
+    public DbSet<AIAnalysis> AIAnalysis { get; set; }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        
+        // 简单配置，不需要复杂的映射
+    }
+}
+
+public class User
+{
+    public int UserId { get; set; }
+    public string Username { get; set; }
+    public string Email { get; set; }
+    public string PasswordHash { get; set; }
+    public string DisplayName { get; set; }
+    public string Role { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? LastLogin { get; set; }
+}
+
+public class Company
+{
+    public int CompanyId { get; set; }
+    public string CompanyName { get; set; }
+    public string Country { get; set; }
+    public string City { get; set; }
+    public string Industry { get; set; }
+    public string Website { get; set; }
+    public string Email { get; set; }
+    public string Phone { get; set; }
+    public string MainProducts { get; set; }
+    public string Description { get; set; }
+    public string Source { get; set; }
+    public bool IsVerified { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+    
+    public List<Contact> Contacts { get; set; }
+}
+
+public class Contact
+{
+    public int ContactId { get; set; }
+    public int CompanyId { get; set; }
+    public string FullName { get; set; }
+    public string Position { get; set; }
+    public string Email { get; set; }
+    public string Phone { get; set; }
+    public string Department { get; set; }
+    public bool IsPrimary { get; set; }
+    public DateTime CreatedAt { get; set; }
+    
+    public Company Company { get; set; }
+}
+
+public class SearchCache
+{
+    public int CacheId { get; set; }
+    public string SearchKey { get; set; }
+    public string SearchResults { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime ExpiresAt { get; set; }
+}
+
+public class AIAnalysis
+{
+    public int AnalysisId { get; set; }
+    public int CompanyId { get; set; }
+    public string AnalysisType { get; set; }
+    public string AnalysisResult { get; set; }
+    public decimal Confidence { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+backend/GlobalLeadSimple.API/Services/CompanyService.cs
+csharp
+using Microsoft.EntityFrameworkCore;
+
+public interface ICompanyService
+{
+    Task<List<Company>> SearchCompaniesAsync(string keyword, string country, string industry, int page = 1, int pageSize = 20);
+    Task<Company> GetCompanyByIdAsync(int id);
+    Task<Company> AddCompanyAsync(Company company);
+    Task<List<Company>> GetSimilarCompaniesAsync(int companyId);
+}
+
+public class CompanyService : ICompanyService
+{
+    private readonly AppDbContext _context;
+    private readonly ILogger<CompanyService> _logger;
+
+    public CompanyService(AppDbContext context, ILogger<CompanyService> logger)
+    {
+        _context = context;
+        _logger = logger;
+    }
+
+    public async Task<List<Company>> SearchCompaniesAsync(string keyword, string country, string industry, int page = 1, int pageSize = 20)
+    {
+        try
+        {
+            var query = _context.Companies.AsQueryable();
+
+            // 关键字搜索
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                query = query.Where(c => 
+                    c.CompanyName.Contains(keyword) ||
+                    c.MainProducts.Contains(keyword) ||
+                    c.Description.Contains(keyword));
+            }
+
+            // 国家筛选
+            if (!string.IsNullOrWhiteSpace(country))
+            {
+                query = query.Where(c => c.Country == country);
+            }
+
+            // 行业筛选
+            if (!string.IsNullOrWhiteSpace(industry))
+            {
+                query = query.Where(c => c.Industry == industry);
+            }
+
+            // 分页
+            var companies = await query
+                .OrderByDescending(c => c.CreatedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToListAsync();
+
+            return companies;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "搜索企业失败");
+            throw;
+        }
+    }
+
+    public async Task<Company> GetCompanyByIdAsync(int id)
+    {
+        return await _context.Companies
+            .Include(c => c.Contacts)
+            .FirstOrDefaultAsync(c => c.CompanyId == id);
+    }
+
+    public async Task<Company> AddCompanyAsync(Company company)
+    {
+        company.CreatedAt = DateTime.Now;
+        company.UpdatedAt = DateTime.Now;
+        
+        _context.Companies.Add(company);
+        await _context.SaveChangesAsync();
+        
+        return company;
+    }
+
+    public async Task<List<Company>> GetSimilarCompaniesAsync(int companyId)
+    {
+        var company = await GetCompanyByIdAsync(companyId);
+        if (company == null) return new List<Company>();
+
+        // 简单相似性算法：相同行业+国家
+        return await _context.Companies
+            .Where(c => c.CompanyId != companyId &&
+                       c.Industry == company.Industry &&
+                       c.Country == company.Country)
+            .Take(10)
+            .ToListAsync();
+    }
+}
+backend/GlobalLeadSimple.API/Services/AIService.cs
+csharp
+using System.Text;
+using System.Text.Json;
+
+public interface IAIService
+{
+    Task<string> AnalyzeCompanyAsync(string companyInfo);
+    Task<string> GenerateSearchKeywordsAsync(string query);
+    Task<string> GetIndustryClassificationAsync(string description);
+    Task<string> FindSimilarCompaniesAsync(string companyProfile);
+}
+
+public class AIService : IAIService
+{
+    private readonly HttpClient _httpClient;
+    private readonly IConfiguration _configuration;
+    private readonly ILogger<AIService> _logger;
+    private readonly AppDbContext _context;
+
+    public AIService(HttpClient httpClient, IConfiguration configuration, 
+                     ILogger<AIService> logger, AppDbContext context)
+    {
+        _httpClient = httpClient;
+        _configuration = configuration;
+        _logger = logger;
+        _context = context;
+        
+        var apiKey = _configuration["DeepSeek:ApiKey"];
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            _httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {apiKey}");
+        }
+    }
+
+    // 简单的AI分析
+    public async Task<string> AnalyzeCompanyAsync(string companyInfo)
+    {
+        try
+        {
+            // 如果没有配置API Key，返回模拟数据
+            if (string.IsNullOrEmpty(_configuration["DeepSeek:ApiKey"]))
+            {
+                return await GetMockAnalysis(companyInfo);
+            }
+
+            var prompt = $"""
+                请分析以下企业信息，提供简要分析：
+                {companyInfo}
+                
+                请分析：
+                1. 主要业务
+                2. 潜在市场
+                3. 竞争优势
+                4. 发展建议
+                """;
+
+            var response = await CallDeepSeekAPI(prompt);
+            return response;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "AI分析失败");
+            return "AI分析服务暂时不可用，请稍后重试。";
+        }
+    }
+
+    public async Task<string> GenerateSearchKeywordsAsync(string query)
+    {
+        if (string.IsNullOrEmpty(_configuration["DeepSeek:ApiKey"]))
+        {
+            return JsonSerializer.Serialize(new
+            {
+                keywords = new[] { query + "供应商", query + "厂家", query + "制造商" },
+                suggestions = new[] { query + "出口", query + "批发", query + "生产" }
+            });
+        }
+
+        var prompt = $"""
+            用户搜索：{query}
+            
+            请生成相关搜索关键词：
+            1. 同义词
+            2. 相关产品
+            3. 地区限定词
+            4. 规格参数
+            
+            返回JSON格式：
+            {{
+                "keywords": ["关键词1", "关键词2"],
+                "suggestions": ["建议1", "建议2"]
+            }}
+            """;
+
+        return await CallDeepSeekAPI(prompt);
+    }
+
+    private async Task<string> CallDeepSeekAPI(string prompt)
+    {
+        var requestData = new
+        {
+            model = "deepseek-chat",
+            messages = new[]
+            {
+                new { role = "user", content = prompt }
+            },
+            max_tokens = 1000
+        };
+
+        var json = JsonSerializer.Serialize(requestData);
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        var response = await _httpClient.PostAsync("https://api.deepseek.com/v1/chat/completions", content);
+        response.EnsureSuccessStatusCode();
+
+        var responseJson = await response.Content.ReadAsStringAsync();
+        var result = JsonSerializer.Deserialize<DeepSeekResponse>(responseJson);
+        
+        return result?.choices?.FirstOrDefault()?.message?.content ?? "无响应";
+    }
+
+    private async Task<string> GetMockAnalysis(string companyInfo)
+    {
+        await Task.Delay(100); // 模拟延迟
+        
+        return $"""
+            【企业分析报告】
+            
+            分析对象：企业信息
+            
+            主要发现：
+            1. 这是一家生产企业，具有稳定供货能力
+            2. 主要面向国际市场
+            3. 产品具有竞争力
+            4. 建议加强线上推广
+            
+            注：此为模拟分析，请配置DeepSeek API密钥获取真实AI分析。
+            """;
+    }
+
+    private class DeepSeekResponse
+    {
+        public List<Choice> choices { get; set; }
+        
+        public class Choice
+        {
+            public Message message { get; set; }
+        }
+        
+        public class Message
+        {
+            public string content { get; set; }
+        }
+    }
+}
+backend/GlobalLeadSimple.API/Controllers/CompaniesController.cs
+csharp
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+[Route("api/[controller]")]
+public class CompaniesController : ControllerBase
+{
+    private readonly ICompanyService _companyService;
+    private readonly IAIService _aiService;
+
+    public CompaniesController(ICompanyService companyService, IAIService aiService)
+    {
+        _companyService = companyService;
+        _aiService = aiService;
+    }
+
+    [HttpGet("search")]
+    public async Task<IActionResult> Search(
+        [FromQuery] string keyword = "",
+        [FromQuery] string country = "",
+        [FromQuery] string industry = "",
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20)
+    {
+        try
+        {
+            var companies = await _companyService.SearchCompaniesAsync(keyword, country, industry, page, pageSize);
+            return Ok(new
+            {
+                success = true,
+                data = companies,
+                page,
+                pageSize,
+                total = companies.Count
+            });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { success = false, message = ex.Message });
+        }
+    }
+
+    [HttpGet("{id}")]
+    public async Task<IActionResult> GetCompany(int id)
+    {
+        var company = await _companyService.GetCompanyByIdAsync(id);
+        if (company == null)
+            return NotFound(new { success = false, message = "企业不存在" });
+        
+        return Ok(new { success = true, data = company });
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> CreateCompany([FromBody] Company company)
+    {
+        try
+        {
+            var newCompany = await _companyService.AddCompanyAsync(company);
+            return Ok(new { success = true, data = newCompany });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { success = false, message = ex.Message });
+        }
+    }
+
+    [HttpGet("{id}/similar")]
+    public async Task<IActionResult> GetSimilarCompanies(int id)
+    {
+        try
+        {
+            var companies = await _companyService.GetSimilarCompaniesAsync(id);
+            return Ok(new { success = true, data = companies });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { success = false, message = ex.Message });
+        }
+    }
+
+    [HttpPost("{id}/analyze")]
+    public async Task<IActionResult> AnalyzeCompany(int id)
+    {
+        try
+        {
+            var company = await _companyService.GetCompanyByIdAsync(id);
+            if (company == null)
+                return NotFound(new { success = false, message = "企业不存在" });
+
+            var companyInfo = $"""
+                公司名称：{company.CompanyName}
+                所在国家：{company.Country}
+                行业分类：{company.Industry}
+                主要产品：{company.MainProducts}
+                公司描述：{company.Description}
+                """;
+
+            var analysis = await _aiService.AnalyzeCompanyAsync(companyInfo);
+            return Ok(new { success = true, analysis });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { success = false, message = ex.Message });
+        }
+    }
+}
+五、🎨 简化前端界面
+frontend/package.json
+json
+{
+  "name": "globallead-simple",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "^3.3.0",
+    "vue-router": "^4.2.0",
+    "pinia": "^2.1.0",
+    "element-plus": "^2.3.0",
+    "axios": "^1.4.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^4.2.0",
+    "typescript": "^5.0.0",
+    "vite": "^4.4.0",
+    "vue-tsc": "^1.4.0"
+  }
+}
+frontend/src/App.vue
+vue
+<template>
+  <div id="app">
+    <el-container style="height: 100vh;">
+      <!-- 侧边栏 -->
+      <el-aside width="200px" style="background-color: #304156;">
+        <div class="logo">
+          <h2 style="color: white; text-align: center;">GlobalLead</h2>
+        </div>
+        <el-menu
+          default-active="1"
+          background-color="#304156"
+          text-color="#fff"
+          active-text-color="#409EFF"
+          router
+        >
+          <el-menu-item index="/dashboard">
+            <el-icon><House /></el-icon>
+            <span>仪表盘</span>
+          </el-menu-item>
+          <el-menu-item index="/search">
+            <el-icon><Search /></el-icon>
+            <span>企业搜索</span>
+          </el-menu-item>
+          <el-menu-item index="/companies">
+            <el-icon><OfficeBuilding /></el-icon>
+            <span>企业管理</span>
+          </el-menu-item>
+          <el-menu-item index="/contacts">
+            <el-icon><User /></el-icon>
+            <span>联系人</span>
+          </el-menu-item>
+        </el-menu>
+      </el-aside>
+
+      <!-- 主内容区 -->
+      <el-container>
+        <el-header style="border-bottom: 1px solid #dcdfe6;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h3>GlobalLead 外贸获客系统 - 简化版</h3>
+            <div>
+              <el-button type="primary" @click="showAIAnalysis = true">
+                <el-icon><MagicStick /></el-icon>
+                AI分析
+              </el-button>
+            </div>
+          </div>
+        </el-header>
+        
+        <el-main>
+          <router-view />
+        </el-main>
+      </el-container>
+    </el-container>
+
+    <!-- AI分析对话框 -->
+    <el-dialog v-model="showAIAnalysis" title="AI企业分析" width="600px">
+      <div v-if="aiLoading" style="text-align: center; padding: 40px;">
+        <el-icon class="is-loading" size="24"><Loading /></el-icon>
+        <p>AI正在分析中...</p>
+      </div>
+      <div v-else-if="aiResult">
+        <el-alert :title="aiResult.title" type="info" style="margin-bottom: 20px;" />
+        <div class="ai-content">
+          <pre style="white-space: pre-wrap; font-family: inherit;">{{ aiResult.content }}</pre>
+        </div>
+      </div>
+      <div v-else>
+        <el-form :model="aiForm" label-width="80px">
+          <el-form-item label="企业信息">
+            <el-input
+              v-model="aiForm.companyInfo"
+              type="textarea"
+              :rows="6"
+              placeholder="请输入要分析的企业信息，如：公司名称、行业、产品等..."
+            />
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button @click="showAIAnalysis = false">取消</el-button>
+          <el-button type="primary" @click="handleAIAnalysis" :loading="aiLoading">
+            开始分析
+          </el-button>
+        </span>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { House, Search, OfficeBuilding, User, MagicStick, Loading } from '@element-plus/icons-vue'
+import axios from 'axios'
+
+const router = useRouter()
+
+const showAIAnalysis = ref(false)
+const aiLoading = ref(false)
+const aiResult = ref<any>(null)
+const aiForm = ref({
+  companyInfo: ''
+})
+
+const handleAIAnalysis = async () => {
+  if (!aiForm.value.companyInfo.trim()) {
+    ElMessage.warning('请输入企业信息')
+    return
+  }
+
+  aiLoading.value = true
+  try {
+    // 调用后端AI分析接口
+    const response = await axios.post('http://localhost:5000/api/ai/analyze', {
+      text: aiForm.value.companyInfo
+    })
+    
+    aiResult.value = {
+      title: 'AI分析结果',
+      content: response.data.analysis
+    }
+  } catch (error) {
+    ElMessage.error('AI分析失败：' + error.message)
+  } finally {
+    aiLoading.value = false
+  }
+}
+</script>
+
+<style>
+#app {
+  font-family: Avenir, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.logo {
+  padding: 20px;
+  border-bottom: 1px solid #1f2d3d;
+}
+
+.ai-content {
+  padding: 10px;
+  background: #f5f7fa;
+  border-radius: 4px;
+}
+</style>
+frontend/src/views/SearchView.vue
+vue
+<template>
+  <div class="search-view">
+    <!-- 搜索框 -->
+    <div class="search-box">
+      <el-input
+        v-model="searchKeyword"
+        placeholder="输入企业名称、产品、行业关键词..."
+        @keyup.enter="handleSearch"
+        size="large"
+      >
+        <template #prepend>
+          <el-select v-model="searchCountry" placeholder="国家" style="width: 120px;">
+            <el-option label="全部" value="" />
+            <el-option label="中国" value="China" />
+            <el-option label="美国" value="USA" />
+            <el-option label="德国" value="Germany" />
+            <el-option label="日本" value="Japan" />
+          </el-select>
+        </template>
+        <template #append>
+          <el-button @click="handleSearch" type="primary">
+            <el-icon><Search /></el-icon>
+            搜索
+          </el-button>
+        </template>
+      </el-input>
+      
+      <!-- AI关键词建议 -->
+      <div v-if="aiSuggestions.length > 0" class="ai-suggestions">
+        <el-tag
+          v-for="suggestion in aiSuggestions"
+          :key="suggestion"
+          size="small"
+          type="info"
+          @click="useSuggestion(suggestion)"
+          style="margin-right: 8px; cursor: pointer;"
+        >
+          {{ suggestion }}
+        </el-tag>
+      </div>
+    </div>
+
+    <!-- 搜索结果 -->
+    <div v-if="loading" style="text-align: center; padding: 40px;">
+      <el-icon class="is-loading" size="24"><Loading /></el-icon>
+      <p>搜索中...</p>
+    </div>
+
+    <div v-else-if="companies.length > 0">
+      <!-- 搜索结果统计 -->
+      <div class="search-stats">
+        找到 {{ total }} 个相关企业
+        <el-button @click="exportResults" size="small" style="margin-left: 20px;">
+          导出结果
+        </el-button>
+      </div>
+
+      <!-- 企业列表 -->
+      <div class="company-list">
+        <el-card v-for="company in companies" :key="company.companyId" class="company-card">
+          <template #header>
+            <div class="company-header">
+              <h3>{{ company.companyName }}</h3>
+              <el-tag v-if="company.isVerified" type="success" size="small">已验证</el-tag>
+            </div>
+          </template>
+          
+          <div class="company-info">
+            <p><el-icon><Location /></el-icon> {{ company.country }} - {{ company.city || '未知城市' }}</p>
+            <p><el-icon><Briefcase /></el-icon> {{ company.industry || '未分类' }}</p>
+            <p><el-icon><Goods /></el-icon> {{ company.mainProducts || '暂无产品信息' }}</p>
+            
+            <div class="company-contacts">
+              <el-button type="text" @click="showContact(company)">
+                <el-icon><Phone /></el-icon> 查看联系方式
+              </el-button>
+              <el-button type="text" @click="analyzeCompany(company)">
+                <el-icon><MagicStick /></el-icon> AI分析
+              </el-button>
+            </div>
+          </div>
+        </el-card>
+      </div>
+
+      <!-- 分页 -->
+      <div class="pagination">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
+          :total="total"
+          layout="total, sizes, prev, pager, next"
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+        />
+      </div>
+    </div>
+
+    <div v-else-if="searched" style="text-align: center; padding: 40px;">
+      <el-empty description="未找到相关企业">
+        <el-button type="primary" @click="resetSearch">重新搜索</el-button>
+      </el-empty>
+    </div>
+
+    <!-- 联系方式对话框 -->
+    <el-dialog v-model="showContactDialog" :title="selectedCompany?.companyName + ' - 联系方式'" width="400px">
+      <div v-if="selectedCompany">
+        <p><strong>邮箱：</strong> {{ selectedCompany.email || '暂无' }}</p>
+        <p><strong>电话：</strong> {{ selectedCompany.phone || '暂无' }}</p>
+        <p><strong>网站：</strong> 
+          <a :href="selectedCompany.website" target="_blank" v-if="selectedCompany.website">
+            {{ selectedCompany.website }}
+          </a>
+          <span v-else>暂无</span>
+        </p>
+      </div>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { Search, Location, Briefcase, Goods, Phone, MagicStick, Loading } from '@element-plus/icons-vue'
+import axios from 'axios'
+import { ElMessage } from 'element-plus'
+
+const searchKeyword = ref('')
+const searchCountry = ref('')
+const searchIndustry = ref('')
+const aiSuggestions = ref<string[]>([])
+const loading = ref(false)
+const searched = ref(false)
+const companies = ref<any[]>([])
+const total = ref(0)
+const currentPage = ref(1)
+const pageSize = ref(20)
+const showContactDialog = ref(false)
+const selectedCompany = ref<any>(null)
+
+// 防抖搜索
+let searchTimer: any = null
+watch(searchKeyword, (newVal) => {
+  if (newVal.length > 2) {
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => {
+      getAISuggestions(newVal)
+    }, 500)
+  }
+})
+
+const getAISuggestions = async (keyword: string) => {
+  try {
+    const response = await axios.post('http://localhost:5000/api/ai/suggest', {
+      query: keyword
+    })
+    
+    const data = JSON.parse(response.data)
+    aiSuggestions.value = data.keywords || []
+  } catch (error) {
+    console.error('获取AI建议失败:', error)
+  }
+}
+
+const handleSearch = () => {
+  currentPage.value = 1
+  searchCompanies()
+}
+
+const searchCompanies = async () => {
+  loading.value = true
+  searched.value = true
+  
+  try {
+    const params = {
+      keyword: searchKeyword.value,
+      country: searchCountry.value,
+      industry: searchIndustry.value,
+      page: currentPage.value,
+      pageSize: pageSize.value
+    }
+    
+    const response = await axios.get('http://localhost:5000/api/companies/search', { params })
+    
+    if (response.data.success) {
+      companies.value = response.data.data
+      total.value = response.data.total || companies.value.length
+    } else {
+      ElMessage.error(response.data.message || '搜索失败')
+    }
+  } catch (error) {
+    ElMessage.error('搜索失败：' + error.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleSizeChange = (size: number) => {
+  pageSize.value = size
+  searchCompanies()
+}
+
+const handleCurrentChange = (page: number) => {
+  currentPage.value = page
+  searchCompanies()
+}
+
+const useSuggestion = (suggestion: string) => {
+  searchKeyword.value = suggestion
+  handleSearch()
+}
+
+const showContact = (company: any) => {
+  selectedCompany.value = company
+  showContactDialog.value = true
+}
+
+const analyzeCompany = async (company: any) => {
+  try {
+    const response = await axios.post(`http://localhost:5000/api/companies/${company.companyId}/analyze`)
+    
+    if (response.data.success) {
+      ElMessage.success('AI分析完成，请查看分析结果')
+      console.log('AI分析结果:', response.data.analysis)
+      // 这里可以弹窗显示分析结果
+    }
+  } catch (error) {
+    ElMessage.error('AI分析失败：' + error.message)
+  }
+}
+
+const exportResults = () => {
+  // 简单的导出功能
+  const data = companies.value.map(c => ({
+    公司名称: c.companyName,
+    国家: c.country,
+    行业: c.industry,
+    主要产品: c.mainProducts,
+    邮箱: c.email,
+    电话: c.phone
+  }))
+  
+  const csv = convertToCSV(data)
+  downloadCSV(csv, '企业搜索结果.csv')
+  ElMessage.success('导出成功')
+}
+
+const resetSearch = () => {
+  searchKeyword.value = ''
+  searchCountry.value = ''
+  companies.value = []
+  searched.value = false
+}
+
+// 辅助函数
+const convertToCSV = (data: any[]) => {
+  if (data.length === 0) return ''
+  
+  const headers = Object.keys(data[0])
+  const rows = data.map(row => 
+    headers.map(header => JSON.stringify(row[header] || '')).join(',')
+  )
+  
+  return [headers.join(','), ...rows].join('\n')
+}
+
+const downloadCSV = (csv: string, filename: string) => {
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = filename
+  link.click()
+}
+</script>
+
+<style scoped>
+.search-view {
+  padding: 20px;
+}
+
+.search-box {
+  margin-bottom: 30px;
+}
+
+.ai-suggestions {
+  margin-top: 10px;
+  min-height: 28px;
+}
+
+.search-stats {
+  margin: 20px 0;
+  font-size: 14px;
+  color: #666;
+}
+
+.company-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  gap: 20px;
+  margin-bottom: 30px;
+}
+
+.company-card {
+  transition: transform 0.2s;
+}
+
+.company-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+}
+
+.company-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.company-info p {
+  margin: 8px 0;
+  color: #606266;
+}
+
+.company-info .el-icon {
+  margin-right: 8px;
+}
+
+.company-contacts {
+  margin-top: 15px;
+  display: flex;
+  gap: 10px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 30px;
+}
+</style>
+六、🚀 一键部署脚本
+deploy/setup-simple.bat
+batch
+@echo off
+echo ========================================
+echo GlobalLead 简化版一键部署脚本
+echo ========================================
+echo.
+
+echo [1/6] 检查环境...
+where dotnet >nul 2>&1
+if %errorLevel% neq 0 (
+    echo 正在下载.NET 8运行时...
+    powershell -Command "Invoke-WebRequest -Uri 'https://download.visualstudio.microsoft.com/download/pr/4d42ab22-116e-4412-8c6d-97c1e2461d05/6ff2e92daac8f85c5e63a5785d594c88/dotnet-sdk-8.0.100-win-x64.exe' -OutFile 'dotnet-sdk.exe'"
+    start /wait dotnet-sdk.exe /install /quiet /norestart
+    del dotnet-sdk.exe
+    echo .NET 8安装完成
+)
+
+where node >nul 2>&1
+if %errorLevel% neq 0 (
+    echo 请手动安装Node.js 18+
+    echo 下载地址：https://nodejs.org/
+    pause
+    exit /b 1
+)
+
+echo [2/6] 安装SQL Server LocalDB（如果未安装）...
+sqllocaldb info >nul 2>&1
+if %errorLevel% neq 0 (
+    echo 正在安装SQL Server LocalDB...
+    powershell -Command "Invoke-WebRequest -Uri 'https://download.microsoft.com/download/9/0/7/907AD35F-9F9C-43A5-9789-52470555DB90/ENU/SqlLocalDB.msi' -OutFile 'SqlLocalDB.msi'"
+    msiexec /i SqlLocalDB.msi /quiet
+    del SqlLocalDB.msi
+    echo SQL Server LocalDB安装完成
+)
+
+echo [3/6] 创建项目目录...
+if not exist "C:\GlobalLeadSimple" mkdir "C:\GlobalLeadSimple"
+cd /d "C:\GlobalLeadSimple"
+
+echo [4/6] 初始化数据库...
+echo 创建数据库和表...
+sqlcmd -S "(localdb)\MSSQLLocalDB" -E -Q "CREATE DATABASE GlobalLeadTest"
+sqlcmd -S "(localdb)\MSSQLLocalDB" -d GlobalLeadTest -E -i "..\database\create-tables-simple.sql"
+echo 数据库初始化完成
+
+echo [5/6] 配置后端API...
+cd backend
+copy "appsettings.example.json" "appsettings.json"
+
+echo 修改配置文件中的连接字符串...
+powershell -Command "
+$content = Get-Content 'appsettings.json' -Raw
+$content = $content -replace 'Data Source=.*;', 'Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=GlobalLeadTest;Integrated Security=True;'
+Set-Content 'appsettings.json' $content
+"
+
+echo 安装依赖并运行API...
+dotnet restore
+dotnet build
+start cmd /k "dotnet run --urls=http://localhost:5000"
+echo 后端API已启动：http://localhost:5000
+
+echo [6/6] 配置前端...
+cd ..\frontend
+echo 安装前端依赖...
+call npm install
+echo 启动前端开发服务器...
+start cmd /k "npm run dev"
+echo 前端已启动：http://localhost:5173
+
+echo ========================================
+echo 部署完成！
+echo ========================================
+echo 访问地址：http://localhost:5173
+echo API地址：http://localhost:5000/swagger
+echo 数据库：(localdb)\MSSQLLocalDB\GlobalLeadTest
+echo.
+echo 默认账号：
+echo 管理员：admin / admin123
+echo 测试用户：test / test123
+echo ========================================
+pause
+deploy/appsettings.example.json
+json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+  "ConnectionStrings": {
+    "DefaultConnection": "Data Source=(localdb)\\MSSQLLocalDB;Initial Catalog=GlobalLeadTest;Integrated Security=True;"
+  },
+  "DeepSeek": {
+    "ApiKey": "your-deepseek-api-key-here",
+    "ApiUrl": "https://api.deepseek.com/v1"
+  },
+  "AllowedHosts": "*"
+}
+七、📋 快速开始步骤
+第一步：准备环境
+安装 .NET 8 SDK
+
+安装 Node.js 18+
+
+安装 SQL Server LocalDB
+
+第二步：下载代码
+bash
+# 创建项目目录
+mkdir C:\GlobalLeadSimple
+cd C:\GlobalLeadSimple
+
+# 下载简化版代码（这里需要您将上述代码保存到相应文件）
+第三步：一键部署
+bash
+# 运行部署脚本
+deploy\setup-simple.bat
+第四步：测试访问
+打开浏览器访问：http://localhost:5173
+
+使用默认账号登录：admin / admin123
+
+测试搜索功能：搜索"机械"或"电子"
+
+第五步：配置AI（可选）
+获取DeepSeek API密钥
+
+修改 backend/appsettings.json 中的 DeepSeek.ApiKey
+
+重启后端服务
